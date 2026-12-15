@@ -1,34 +1,50 @@
 # kpkt-re
 
-Reverse-engineered source reconstruction of a Knight Online packet logger, for private security research review.
+Reconstructed source code of **KOPacketLogger.exe**, a passive Knight Online
+game-packet sniffer.  Produced via static reverse engineering (Ghidra + REA)
+for security research and detection analysis.
 
-## Structure
+## What this is
+
+KOPacketLogger captures network traffic between a Knight Online client and the
+game server, reassembles TCP streams, extracts KO protocol frames
+(`0xAA55 … 0x55AA`), decrypts them (XOR rolling-key or AES-128-CBC), and
+displays them in a Win32 GUI with hex dump and CSV export.
+
+The original binary is a PE32+ x86-64 executable protected by
+Themida/WinLicense (code virtualisation, anti-debug, import obfuscation).
+~50 functions were decompiled; the main window procedure
+(`0x1400122a0`) remains virtualised and is stubbed.
+
+## Project layout
 
 ```
-include/          Type definitions, protocol constants, struct layouts
-  types.h         Base types (u8/u16/u32/u64), VM_CALL macro
-  protocol.h      KO wire format, encryption key constants, packet_entry_t
-  globals.h       Named global variables (pcap pointers, queues, UI handles)
-  connection.h    Connection/stream state structs
-  capture.h       Capture function declarations
-  packet.h        Packet processing declarations
-  ui.h            UI constants and function declarations
-
+include/        — headers (types, protocol constants, structs, globals)
 src/
-  main.c          WinMain entry point (partially Themida-protected)
-  capture/        Packet capture (Npcap + raw socket), TCP parsing
-  packet/         Decryption, deframing, queue, display, CSV export
-  network/        Connection tracking, adapter enumeration
-  crypto/         Cipher blocks and data transforms
-  ui/             Window creation, layout, controls, status bar
-
-docs/             Analysis report
+  main.c        — WinMain entry point and global definitions
+  capture/      — npcap + raw-socket capture, TCP parsing/reassembly
+  network/      — connection management, adapter enumeration
+  packet/       — KO frame parser, decrypt, queue, display, CSV export
+  crypto/       — AES-128 cipher, CRC32, XOR cipher, GF(2^8) math
+  ui/           — Win32 controls, layout, detail panel, status bar
+docs/           — analysis report
 ```
 
-## Notes
+## Build note
 
-- Decompiled with Ghidra 12.1.4 via REA MCP from a Themida/WinLicense-protected PE32+ x86-64 binary
-- `VM_CALL()` marks locations where Themida code virtualization hides the actual Win32 API call
-- The window procedure at `0x1400122a0` is fully virtualized and cannot be recovered statically
-- 52 functions reconstructed across 24 source files
-- This is a **documentation/review artifact**, not a compilable project
+The CMakeLists.txt is provided for IDE navigation.  The code will **not**
+compile as-is: Themida VM call stubs (`VM_CALL(api)(args)`) have no
+link-time resolution, and some helper signatures are approximate.
+
+## Encryption
+
+| Type | Method | Key source |
+|------|--------|------------|
+| 1 | Raw / none | — |
+| 2 | XOR rolling key + CRC32 | 16-byte ASCII key from first packet |
+| 3 | AES-128-CBC + PKCS7 | Same key, expanded to AES schedule |
+
+## Licence
+
+This reconstruction is published for educational and security-research
+purposes.  The original binary is the property of its respective author(s).
