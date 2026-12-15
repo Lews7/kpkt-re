@@ -1,89 +1,91 @@
-/* tcp_parser.c
- * /* IPv4/TCP packet parser */
+/*
+ * tcp_parser.c — IPv4/TCP packet parser
+ * Original: 0x14000a4c0 (parse_ipv4_tcp)
  *
  * Reconstructed from Ghidra decompilation of KOPacketLogger.exe
  * Themida/WinLicense protected — VM stubs marked as VM_CALL()
  */
 
-#include "../include/types.h"
-#include "../include/capture.h"
-#include "../include/protocol.h"
-#include <string.h>
-#include <stdio.h>
+#include "types.h"
+#include "protocol.h"
+#include "globals.h"
+#include "capture.h"
+#include "connection.h"
 
-/* ════════════════════════════════════════════════════════════
- * parse_ipv4_tcp
- * Original: fn_14000a4c0  (0x14000a4c0)
- * ════════════════════════════════════════════════════════════ */
+#include <windows.h>
+#include <winsock2.h>
 
-void parse_ipv4_tcp(i64 param_1,u8 *param_2,u64 param_3)
-
+/* parse_ipv4_tcp — 0x14000a4c0
+ * Validates IPv4 header (version==4, IHL*4>=20, protocol==6/TCP).
+ * Extracts TCP src/dst ports via ntohs.  Matches against tracked
+ * connection list.  Dispatches payload to tcp_reassemble with
+ * direction flag (0=client->server, 1=server->client). */
+void parse_ipv4_tcp(const u8 *data, int len)
 {
-  u8 *pbVar1;
-  u8 bVar2;
-  u8 bVar3;
-  u8 bVar4;
-  u8 bVar5;
-  u8 bVar6;
-  u8 bVar7;
-  u8 bVar8;
-  int iVar9;
-  int iVar10;
-  short sVar11;
-  short sVar12;
-  u64 uVar13;
-  int *piVar14;
-  u64 uVar15;
-  int *piVar16;
-  u64 uVar17;
-  u64 uVar18;
+    u8  ip_ver, ip_proto;
+    int ip_hdr_len, tcp_hdr_len, payload_len;
+    u32 src_ip, dst_ip;
+    u16 src_port, dst_port;
+    const u8 *tcp_hdr, *payload;
+    tracked_conn_t *conn;
+    int direction;
 
-  if ((0x13 < param_3) && (*param_2 >> 4 == 4)) {
-    uVar17 = (u64)(*param_2 & 0xf);
-    uVar13 = uVar17 * 4;
-    if ((0x13 < uVar13) && ((uVar13 < param_3 || uVar13 - param_3 == 0 && (param_2[9] == 6)))) {
-      uVar15 = (u64)(((u16)(param_2[2]) << 8) | (u8)(param_2[3]));
-      if ((uVar15 < uVar13) || (param_3 < uVar15)) {
-        uVar15 = param_3;
-      }
-      if (0x13 < uVar15 + uVar17 * -4) {
-        pbVar1 = param_2 + uVar13;
-        uVar13 = (u64)(param_2[uVar13 + 0xc] >> 4);
-        if ((0x13 < uVar13 * 4) && ((uVar13 + uVar17) * 4 <= uVar15)) {
-          bVar2 = pbVar1[3];
-          bVar3 = pbVar1[6];
-          bVar4 = pbVar1[2];
-          iVar9 = *(int *)(param_2 + 0xc);
-          bVar5 = pbVar1[0xd];
-          iVar10 = *(int *)(param_2 + 0x10);
-          bVar6 = pbVar1[7];
-          bVar7 = pbVar1[4];
-          bVar8 = pbVar1[5];
-          sVar11 = VM_CALL()((((u16)(*pbVar1) << 8) | (u8)(pbVar1[1])));
-          sVar12 = VM_CALL()((((u16)(bVar4) << 8) | (u8)(bVar2)));
-          for (piVar14 = *(int **)(param_1 + 8); piVar14 != *(int **)(param_1 + 0x10);
-              piVar14 = piVar14 + 0x1e) {
-            if ((((*piVar14 == iVar9) && ((short)piVar14[2] == sVar11)) && (piVar14[1] == iVar10))
-               && (*(short *)((i64)piVar14 + 10) == sVar12)) {
-              piVar16 = piVar14 + 4;
-              uVar18 = 1;
-label_14000a669:
-              tcp_reassemble(param_1,piVar14,piVar16,uVar18,
-                            /* CONCAT31 */ (/* CONCAT21 */ ((((u16)(bVar7) << 8) | (u8)(bVar8)),bVar3),bVar6),
-                            pbVar1 + uVar13 * 4,uVar15 + uVar13 * -4 + uVar17 * -4,bVar5);
-              return;
-            }
-            if (((*piVar14 == iVar10) && ((short)piVar14[2] == sVar12)) &&
-               ((piVar14[1] == iVar9 && (*(short *)((i64)piVar14 + 10) == sVar11)))) {
-              piVar16 = piVar14 + 0xe;
-              uVar18 = 0;
-              goto label_14000a669;
-            }
-          }
+    if (len < MIN_IP_HEADER)
+        return;
+
+    ip_ver = (data[0] >> 4) & 0xF;
+    if (ip_ver != 4)
+        return;
+
+    ip_hdr_len = (data[0] & 0xF) * 4;
+    if (ip_hdr_len < MIN_IP_HEADER || ip_hdr_len > len)
+        return;
+
+    ip_proto = data[9];
+    if (ip_proto != TCP_PROTO)
+        return;
+
+    memcpy(&src_ip, data + 12, 4);
+    memcpy(&dst_ip, data + 16, 4);
+
+    tcp_hdr = data + ip_hdr_len;
+    if (len - ip_hdr_len < MIN_TCP_HEADER)
+        return;
+
+    src_port = VM_CALL(ntohs)(*(u16 *)(tcp_hdr + 0));
+    dst_port = VM_CALL(ntohs)(*(u16 *)(tcp_hdr + 2));
+
+    tcp_hdr_len = ((tcp_hdr[12] >> 4) & 0xF) * 4;
+    if (tcp_hdr_len < MIN_TCP_HEADER)
+        return;
+
+    payload     = tcp_hdr + tcp_hdr_len;
+    payload_len = len - ip_hdr_len - tcp_hdr_len;
+
+    EnterCriticalSection(&g_tracked_conn_lock);
+
+    conn = g_tracked_conn_list;
+    while (conn) {
+        if (conn->local_ip == src_ip && conn->local_port == src_port &&
+            conn->remote_ip == dst_ip && conn->remote_port == dst_port) {
+            direction = 0;
+            goto matched;
         }
-      }
+        if (conn->local_ip == dst_ip && conn->local_port == dst_port &&
+            conn->remote_ip == src_ip && conn->remote_port == src_port) {
+            direction = 1;
+            goto matched;
+        }
+        conn = conn->next;
     }
-  }
-  return;
-}
 
+    LeaveCriticalSection(&g_tracked_conn_lock);
+    return;
+
+matched:
+    LeaveCriticalSection(&g_tracked_conn_lock);
+
+    tcp_reassemble(conn->connection, tcp_hdr,
+                   payload, payload_len,
+                   direction, tcp_hdr[13]);
+}

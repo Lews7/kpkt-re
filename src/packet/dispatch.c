@@ -1,229 +1,80 @@
-/* dispatch.c
- * /* Packet queue dispatch loop */
+/*
+ * dispatch.c — Packet queue dispatch loop
+ * Original: 0x14000d340 (packet_dispatch)
  *
  * Reconstructed from Ghidra decompilation of KOPacketLogger.exe
  * Themida/WinLicense protected — VM stubs marked as VM_CALL()
  */
 
-#include "../include/types.h"
-#include "../include/packet.h"
-#include "../include/protocol.h"
-#include "../include/globals.h"
-#include <string.h>
-#include <stdio.h>
+#include "types.h"
+#include "protocol.h"
+#include "globals.h"
+#include "packet.h"
+#include "connection.h"
 
-/* ════════════════════════════════════════════════════════════
- * packet_dispatch
- * Original: fn_14000d340  (0x14000d340)
- * ════════════════════════════════════════════════════════════ */
+#include <windows.h>
 
+#define DISPATCH_BATCH_LIMIT  20000
+
+/* packet_dispatch — 0x14000d340
+ * Main dispatch loop.  Dequeues entries from the connected queue
+ * or the passive queue based on g_connected_mode_flag.
+ * Processes up to 20,000 entries per call to avoid UI stalls.
+ * Calls packet_display for each dequeued entry. */
 void packet_dispatch(void)
-
-
-
 {
+    CRITICAL_SECTION *mutex;
+    u8 *queue_buf;
+    u32 *queue_head;
+    u32 *queue_count;
+    int processed = 0;
 
-  u64 uVar1;
-
-  bool bVar2;
-
-  u64 uVar3;
-
-  i64 lVar4;
-
-  int iVar5;
-
-  i64 lVar6;
-
-  u64 unaff_RBX;
-
-  u64 unaff_RBP;
-
-  uint uVar7;
-
-  u64 unaff_RSI;
-
-  u64 unaff_RDI;
-
-  u8 auStackX_20 [8];
-
-  u64 uStack_8;
-
-  
-
-  uStack_8 = 0x14000d34a;
-
-  lVar6 = fn_1400338b0();
-
-  lVar6 = -lVar6;
-
-  *(u64 *)(&stack0x00002040 + lVar6) =
-
-       g_stack_cookie ^ (u64)(auStackX_20 + lVar6 + -0x20);
-
-  if (g_shutdown_flag != '\0') {
-
-label_14000d469:
-
-    *(u64 *)((i64)&uStack_8 + lVar6) = 0x14000d479;
-
-    return;
-
-  }
-
-  *(u64 *)(&stack0x00002068 + lVar6) = unaff_RBP;
-
-  *(u64 *)(&stack0x00002070 + lVar6) = unaff_RSI;
-
-  uVar7 = 20000;
-
-  *(u64 *)(&stack0x00002060 + lVar6) = unaff_RBX;
-
-  *(u64 *)(&stack0x00002050 + lVar6) = unaff_RDI;
-
-  do {
-
-    if (g_connected_mode_flag == '\0') {
-
-      *(u64 *)((i64)&uStack_8 + lVar6) = 0x14000d48d;
-
-      iVar5 = mutex_lock(&g_passive_queue_mutex);
-
-      lVar4 = g_dat_14004ff08;
-
-      uVar3 = g_dat_14004ff00;
-
-      if (iVar5 != 0) goto label_14000d55f;
-
-      if (g_dat_14004fee4 == 0x7fffffff) {
-
-        g_dat_14004fee4 = 0x7ffffffe;
-
-        goto label_14000d554;
-
-      }
-
-      if (g_dat_14004ff08 == 0) {
-
-        *(u64 *)((i64)&uStack_8 + lVar6) = 0x14000d545;
-
-        mutex_unlock(&g_passive_queue_mutex);
-
-        goto label_14000d469;
-
-      }
-
-      uVar1 = *(u64 *)(g_passive_queue_buffer + (g_dat_14004fef8 - 1U & g_dat_14004ff00) * 8);
-
-      *(u64 *)((i64)&uStack_8 + lVar6) = 0x14000d4e4;
-
-      memmove(auStackX_20 + lVar6,uVar1,0x2020);
-
-      g_dat_14004ff08 = lVar4 + -1;
-
-      if (g_dat_14004ff08 == 0) {
-
-        g_dat_14004ff00 = 0;
-
-      }
-
-      else {
-
-        g_dat_14004ff00 = uVar3 + 1;
-
-      }
-
-      *(u64 *)((i64)&uStack_8 + lVar6) = 0x14000d513;
-
-      mutex_unlock(&g_passive_queue_mutex);
-
+    if (g_connected_mode_flag) {
+        mutex       = &g_connected_queue_mutex;
+        queue_buf   = g_connected_queue_buffer;
+        queue_head  = &g_connected_queue_head;
+        queue_count = &g_connected_queue_count;
+    } else {
+        mutex       = &g_passive_queue_mutex;
+        queue_buf   = g_passive_queue_buffer;
+        queue_head  = &g_passive_queue_head;
+        queue_count = &g_passive_queue_count;
     }
 
-    else {
+    if (!queue_buf)
+        return;
 
-      *(u64 *)((i64)&uStack_8 + lVar6) = 0x14000d3b9;
+    while (processed < DISPATCH_BATCH_LIMIT) {
+        u8 *entry;
+        u32 data_len;
+        u32 direction;
+        connection_t *conn;
 
-      iVar5 = mutex_lock(&g_connected_queue_mutex);
+        EnterCriticalSection(mutex);
 
-      lVar4 = g_dat_14004fcf0;
-
-      uVar3 = g_dat_14004fce8;
-
-      if (iVar5 != 0) {
-
-label_14000d55f:
-
-                    
-
-        *(undefined **)((i64)&uStack_8 + lVar6) = &UNK_14000d569;
-
-        fn_14001a120(5);
-
-      }
-
-      if (g_dat_14004fccc == 0x7fffffff) {
-
-        g_dat_14004fccc = 0x7ffffffe;
-
-label_14000d554:
-
-                    
-
-        *(undefined **)((i64)&uStack_8 + lVar6) = &UNK_14000d55e;
-
-        fn_14001a120(6);
-
-      }
-
-      if (g_dat_14004fcf0 == 0) {
-
-        bVar2 = false;
-
-      }
-
-      else {
-
-        uVar1 = *(u64 *)(g_connected_queue_buffer + (g_dat_14004fce0 - 1U & g_dat_14004fce8) * 8);
-
-        *(u64 *)((i64)&uStack_8 + lVar6) = 0x14000d410;
-
-        memmove(auStackX_20 + lVar6,uVar1,0x2020);
-
-        g_dat_14004fcf0 = lVar4 + -1;
-
-        if (g_dat_14004fcf0 == 0) {
-
-          g_dat_14004fce8 = 0;
-
+        if (*queue_count == 0) {
+            LeaveCriticalSection(mutex);
+            break;
         }
 
-        else {
+        entry = queue_buf + (u64)(*queue_head) * QUEUE_ENTRY_ALLOC;
 
-          g_dat_14004fce8 = uVar3 + 1;
+        data_len  = *(u32 *)(entry + 0);
+        direction = *(u32 *)(entry + 4);
+        conn      = (connection_t *)*(u64 *)(entry + 8);
 
+        /* advance head with wraparound */
+        *queue_head = (*queue_head + 1) % QUEUE_MAX_ENTRIES;
+        (*queue_count)--;
+
+        LeaveCriticalSection(mutex);
+
+        /* process the packet */
+        if (data_len > 0 && data_len <= QUEUE_ENTRY_SIZE) {
+            packet_display(entry + QUEUE_ENTRY_HEADER, data_len,
+                           direction, conn);
         }
 
-        bVar2 = true;
-
-      }
-
-      *(u64 *)((i64)&uStack_8 + lVar6) = 0x14000d441;
-
-      mutex_unlock(&g_connected_queue_mutex);
-
-      if (!bVar2) goto label_14000d469;
-
+        processed++;
     }
-
-    *(u64 *)((i64)&uStack_8 + lVar6) = 0x14000d51d;
-
-    packet_display(auStackX_20 + lVar6);
-
-    if (uVar7 < 2) goto label_14000d469;
-
-    uVar7 = uVar7 - 1;
-
-  } while( true );
-
 }
-

@@ -1,96 +1,105 @@
-/* frame.c
- * /* KO packet deframing (0xAA55 delimiters) */
+/*
+ * frame.c — KO packet deframing (0xAA55 / 0x55AA delimiters)
+ * Original: 0x14000a210 (ko_deframe)
  *
  * Reconstructed from Ghidra decompilation of KOPacketLogger.exe
  * Themida/WinLicense protected — VM stubs marked as VM_CALL()
  */
 
-#include "../include/types.h"
-#include "../include/packet.h"
-#include "../include/protocol.h"
-#include "../include/capture.h"
+#include "types.h"
+#include "protocol.h"
+#include "globals.h"
+#include "packet.h"
+#include "connection.h"
+
+#include <windows.h>
 #include <string.h>
-#include <stdio.h>
 
-/* ════════════════════════════════════════════════════════════
- * ko_deframe
- * Original: fn_14000a210  (0x14000a210)
- * ════════════════════════════════════════════════════════════ */
-
-void ko_deframe(u64 param_1,i64 param_2,i64 *param_3,u8 param_4)
-
+/* ko_deframe — 0x14000a210
+ * KO protocol frame parser loop.
+ *
+ * Frame format:
+ *   [0xAA 0x55] [2-byte BE length] [body...] [0x55 0xAA]
+ *
+ * - Searches for 0xAA 0x55 start magic
+ * - Reads 2-byte big-endian length (max 0x1FF9)
+ * - Verifies 0x55 0xAA end magic after body
+ * - On first packet with no encryption key:
+ *   scans body for byte 0x10 followed by 16 printable ASCII
+ *   chars (0x21-0x7E), stores result as 4 x u32 key
+ * - Enqueues each valid frame via queue_enqueue */
+void ko_deframe(connection_t *conn, int direction)
 {
-  u64 uVar1;
-  i64 lVar2;
-  u32 uVar3;
-  u32 uVar4;
-  u32 uVar5;
-  u32 uVar6;
-  u64 uVar7;
-  u64 uVar8;
-  i64 lVar9;
-  u64 uVar10;
+    stream_state_t *stream = &conn->streams[direction];
+    u8 *buf;
+    int buf_len;
+    int pos = 0;
 
-  do {
-    while( true ) {
-      uVar8 = param_3[3];
-      if (0xffff < uVar8) {
-        lVar2 = *param_3;
-        lVar9 = param_3[1] - (uVar8 + lVar2);
-        memmove(lVar2,uVar8 + lVar2,lVar9);
-        param_3[1] = lVar2 + lVar9;
-        param_3[3] = 0;
-        uVar8 = 0;
-      }
-      lVar2 = *param_3;
-      uVar7 = (param_3[1] - lVar2) - uVar8;
-      if (uVar7 < 2) {
-        return;
-      }
-      lVar9 = lVar2 + uVar8;
-      if ((*(char *)(lVar2 + uVar8) == -0x56) && (*(char *)(lVar9 + 1) == 'U')) break;
-label_14000a397:
-      param_3[3] = uVar8 + 1;
-    }
-    if (uVar7 < 4) {
-      return;
-    }
-    uVar10 = (u64)*(u16 *)(lVar9 + 2);
-    if (0x1ff9 < uVar10 - 1) goto label_14000a397;
-    uVar1 = uVar10 + 6;
-    if (uVar7 < uVar1) {
-      return;
-    }
-    if ((*(char *)(uVar10 + 4 + lVar9) != 'U') || (*(char *)(uVar10 + 5 + lVar9) != -0x56))
-    goto label_14000a397;
-    if ((*(char *)(param_2 + 0x70) == '\0') && ((6 < uVar1 && (uVar8 = 0, 0x10 < uVar10)))) {
-      while( true ) {
-        lVar2 = lVar9 + uVar8;
-        if (*(char *)(lVar9 + 4 + uVar8) == '\x10') {
-          uVar7 = 1;
-          while ((u8)(*(char *)(lVar9 + 4 + uVar7 + uVar8) - 0x21U) < 0x5e) {
-            uVar7 = uVar7 + 1;
-            if (0x10 < uVar7) {
-              uVar3 = *(u32 *)(lVar2 + 5);
-              uVar4 = *(u32 *)(lVar2 + 9);
-              uVar5 = *(u32 *)(lVar2 + 0xd);
-              uVar6 = *(u32 *)(lVar2 + 0x11);
-              *(u8 *)(param_2 + 0x70) = 1;
-              *(u32 *)(param_2 + 0x60) = uVar3;
-              *(u32 *)(param_2 + 100) = uVar4;
-              *(u32 *)(param_2 + 0x68) = uVar5;
-              *(u32 *)(param_2 + 0x6c) = uVar6;
-              goto label_14000a358;
-            }
-          }
+    buf     = stream->buffer;
+    buf_len = stream->buffer_len;
+
+    while (pos + 4 < buf_len) {
+        /* search for start magic 0xAA 0x55 */
+        if (buf[pos] != KO_START_MAGIC_1 || buf[pos + 1] != KO_START_MAGIC_2) {
+            pos++;
+            continue;
         }
-        if (uVar10 < uVar8 + 0x12) break;
-        uVar8 = uVar8 + 1;
-      }
-    }
-label_14000a358:
-    queue_enqueue(param_1,param_4,lVar9,uVar1,param_2);
-    param_3[3] = param_3[3] + 6 + uVar10;
-  } while( true );
-}
 
+        /* read 2-byte big-endian length */
+        u16 frame_len = ((u16)buf[pos + 2] << 8) | buf[pos + 3];
+
+        if (frame_len > KO_MAX_FRAME_SIZE) {
+            pos++;
+            continue;
+        }
+
+        /* check if full frame is available */
+        int total_frame = 2 + 2 + frame_len + 2;  /* magic + len + body + end magic */
+        if (pos + total_frame > buf_len)
+            break;  /* need more data */
+
+        /* verify end magic 0x55 0xAA */
+        int end_pos = pos + 2 + 2 + frame_len;
+        if (buf[end_pos] != KO_END_MAGIC_1 || buf[end_pos + 1] != KO_END_MAGIC_2) {
+            pos++;
+            continue;
+        }
+
+        const u8 *body = buf + pos + 4;
+
+        /* encryption key extraction on first valid packet */
+        if (conn->enc_key[0] == 0 && conn->enc_key[1] == 0 &&
+            conn->enc_key[2] == 0 && conn->enc_key[3] == 0) {
+            /* scan for key marker: byte 0x10 followed by 16 printable ASCII */
+            for (int k = 0; k + 17 <= frame_len; k++) {
+                if (body[k] == KO_KEY_MARKER) {
+                    int valid = 1;
+                    for (int c = 0; c < KO_KEY_LENGTH; c++) {
+                        u8 ch = body[k + 1 + c];
+                        if (ch < KO_KEY_CHAR_MIN || ch > KO_KEY_CHAR_MAX) {
+                            valid = 0;
+                            break;
+                        }
+                    }
+                    if (valid) {
+                        memcpy(conn->enc_key, body + k + 1, 16);
+                        break;
+                    }
+                }
+            }
+        }
+
+        /* enqueue the frame body */
+        queue_enqueue(body, frame_len, direction, conn);
+
+        pos += total_frame;
+    }
+
+    /* compact buffer: remove consumed data */
+    if (pos > 0) {
+        int remaining = buf_len - pos;
+        if (remaining > 0)
+            memmove(buf, buf + pos, remaining);
+        stream->buffer_len = remaining;
+    }
+}

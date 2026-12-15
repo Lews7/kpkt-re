@@ -1,60 +1,80 @@
-/* tcp_reassembly.c
- * /* TCP stream reassembly */
+/*
+ * tcp_reassembly.c — TCP stream reassembly with sequence tracking
+ * Original: 0x14000a3c0 (tcp_reassemble)
  *
  * Reconstructed from Ghidra decompilation of KOPacketLogger.exe
  * Themida/WinLicense protected — VM stubs marked as VM_CALL()
  */
 
-#include "../include/types.h"
-#include "../include/capture.h"
-#include "../include/protocol.h"
-#include <string.h>
-#include <stdio.h>
+#include "types.h"
+#include "protocol.h"
+#include "globals.h"
+#include "capture.h"
+#include "connection.h"
 
-/* ════════════════════════════════════════════════════════════
- * tcp_reassemble
- * Original: fn_14000a3c0  (0x14000a3c0)
- * ════════════════════════════════════════════════════════════ */
+#include <windows.h>
+#include <winsock2.h>
 
-void tcp_reassemble(u64 param_1,u64 param_2,i64 *param_3,u8 param_4,
-                  int param_5,i64 param_6,u64 param_7,u8 param_8)
+#define TCP_FLAG_SYN  0x02
+#define SEQ_UNSET     0xFFFFFFFF
 
+/* tcp_reassemble — 0x14000a3c0
+ * Per-direction stream reassembly for a connection_t.
+ *
+ * SYN: initializes expected sequence.
+ * Normal: compares incoming seq to expected, trims retransmitted
+ * overlap, appends new data via buffer_append, then calls
+ * ko_deframe to extract KO protocol frames.
+ *
+ * connection_t has 3 stream sub-structures:
+ *   streams[0] = client->server
+ *   streams[1] = server->client
+ *   streams[2] = combined/bidirectional */
+void tcp_reassemble(connection_t *conn, const u8 *tcp_hdr,
+                    const u8 *payload, int payload_len,
+                    int direction, u8 tcp_flags)
 {
-  u64 uVar1;
-  int iVar2;
+    stream_state_t *stream;
+    u32 seq_num, expected_seq;
+    i32 delta;
+    int overlap;
 
-  if ((param_8 & 2) != 0) {
-    if (*param_3 != param_3[1]) {
-      param_3[1] = *param_3;
-    }
-    *(u8 *)((i64)param_3 + 0x24) = 1;
-    param_3[3] = 0;
-    *(int *)(param_3 + 4) = param_5 + 1;
-    return;
-  }
-  if (param_7 != 0) {
-    if (*(char *)((i64)param_3 + 0x24) == '\0') {
-      *(u8 *)((i64)param_3 + 0x24) = 1;
-      *(int *)(param_3 + 4) = param_5;
-    }
-    iVar2 = param_5 - (int)param_3[4];
-    uVar1 = 0;
-    if (iVar2 < 1) {
-      if ((iVar2 < 0) && (uVar1 = (u64)((int)param_3[4] - param_5), param_7 <= uVar1)) {
+    if (!conn || payload_len <= 0)
         return;
-      }
-    }
-    else {
-      *(int *)(param_3 + 4) = param_5;
-      if (*param_3 != param_3[1]) {
-        param_3[1] = *param_3;
-      }
-      param_3[3] = 0;
-    }
-    buffer_append(param_3,param_3[1],param_6 + uVar1,(param_7 - (param_6 + uVar1)) + param_6);
-    *(int *)(param_3 + 4) = (int)param_7 + param_5;
-    ko_deframe(param_1,param_2,param_3,param_4);
-  }
-  return;
-}
 
+    stream  = &conn->streams[direction];
+    seq_num = VM_CALL(ntohl)(*(u32 *)(tcp_hdr + 4));
+
+    if (tcp_flags & TCP_FLAG_SYN) {
+        stream->seq_number = seq_num + 1;
+        stream->direction  = (u8)direction;
+        stream->flags      = 0;
+        return;
+    }
+
+    if (stream->seq_number == SEQ_UNSET)
+        return;
+
+    expected_seq = stream->seq_number;
+
+    if (seq_num != expected_seq) {
+        delta = (i32)(seq_num - expected_seq);
+        if (delta < 0) {
+            overlap = -delta;
+            if (overlap >= payload_len)
+                return;
+            payload     += overlap;
+            payload_len -= overlap;
+            seq_num      = expected_seq;
+        } else {
+            return;
+        }
+    }
+
+    stream->seq_number = seq_num + (u32)payload_len;
+
+    buffer_append(&stream->buffer, &stream->buffer_len,
+                  payload, payload_len);
+
+    ko_deframe(conn, direction);
+}

@@ -1,837 +1,245 @@
-/* connection.c
- * /* Connection management (init, parse, establish) */
+/*
+ * connection.c — Connection management (init, parse, establish, info)
+ * Original: 0x14000add0 (connection_init), 0x14000b1e0 (parse_connection_string),
+ *           0x14000d570 (connect_handler), 0x1400057d0 (get_connection_info),
+ *           0x140006300 (establish_connection), 0x140005f80 (connection_cleanup)
  *
  * Reconstructed from Ghidra decompilation of KOPacketLogger.exe
  * Themida/WinLicense protected — VM stubs marked as VM_CALL()
  */
 
-#include "../include/types.h"
-#include "../include/connection.h"
-#include "../include/protocol.h"
-#include "../include/globals.h"
-#include "../include/capture.h"
+#include "types.h"
+#include "protocol.h"
+#include "globals.h"
+#include "connection.h"
+#include "capture.h"
+
+#include <windows.h>
+#include <winsock2.h>
 #include <string.h>
-#include <stdio.h>
 
-/* ════════════════════════════════════════════════════════════
- * connection_init
- * Original: fn_14000add0  (0x14000add0)
- * ════════════════════════════════════════════════════════════ */
-
-u8 * connection_init(u8 *param_1)
-
+/* connection_init — 0x14000add0
+ * Initializes a connection_t structure (~0x2B0 bytes).
+ * Allocates linked list nodes (0x30 bytes each).
+ * Sets up 3 stream sub-structures with:
+ *   direction = 2 (unset), seq_number = 0xFFFFFFFF,
+ *   string fields with initial capacity = 7 */
+void connection_init(connection_t *conn)
 {
-  u64 *puVar1;
-  i64 lVar2;
-  u64 *puVar3;
-
-  *param_1 = 0;
-  *(u64 *)(param_1 + 8) = 0;
-  *(u64 *)(param_1 + 0x10) = 0;
-  *(u64 *)(param_1 + 0x18) = 0;
-  *(u64 *)(param_1 + 0x20) = 0;
-  *(u64 *)(param_1 + 0x28) = 0;
-  lVar2 = malloc(0x30);
-  *(i64 *)lVar2 = lVar2;
-  *(i64 *)(lVar2 + 8) = lVar2;
-  *(i64 *)(lVar2 + 0x10) = lVar2;
-  *(u16 *)(lVar2 + 0x18) = 0x101;
-  *(i64 *)(param_1 + 0x20) = lVar2;
-  puVar1 = (u64 *)(param_1 + 0x30);
-  *puVar1 = 0;
-  *(u64 *)(param_1 + 0x38) = 0;
-  *(u64 *)(param_1 + 0x40) = 0;
-  *(u64 *)(param_1 + 0x48) = 0;
-  *(u64 *)(param_1 + 0x50) = 0;
-  puVar3 = (u64 *)malloc(0x10);
-  puVar3[1] = 0;
-  *puVar1 = puVar3;
-  *puVar3 = puVar1;
-  *(u64 *)(param_1 + 0x58) = 0;
-  *(u64 *)(param_1 + 0x60) = 0;
-  *(u64 *)(param_1 + 0x68) = 0;
-  *(u64 *)(param_1 + 0x70) = 0xf;
-  param_1[0x58] = 0;
-  *(u64 *)(param_1 + 0x78) = 0;
-  *(u64 *)(param_1 + 0x80) = 0;
-  *(u64 *)(param_1 + 0x88) = 0;
-  *(u32 *)(param_1 + 0x90) = 0;
-  *(u64 *)(param_1 + 0x98) = 0;
-  *(u64 *)(param_1 + 0xa0) = 0;
-  *(u64 *)(param_1 + 0xa8) = 0;
-  param_1[0xb0] = 2;
-  *(u32 *)(param_1 + 0xb4) = 0;
-  *(u64 *)(param_1 + 0xb8) = 0;
-  *(u64 *)(param_1 + 0xc0) = 0;
-  *(u16 *)(param_1 + 200) = 1;
-  param_1[0xca] = 0;
-  *(u64 *)(param_1 + 0xd0) = 0;
-  *(u64 *)(param_1 + 0xd8) = 0;
-  *(u32 *)(param_1 + 0xe0) = 0;
-  *(u64 *)(param_1 + 0x100) = 0;
-  *(u64 *)(param_1 + 0x108) = 0;
-  *(u64 *)(param_1 + 0x110) = 0;
-  *(u64 *)(param_1 + 0x118) = 0;
-  *(u64 *)(param_1 + 0x120) = 0;
-  *(u64 *)(param_1 + 0x128) = 0;
-  *(u64 *)(param_1 + 0xf0) = 0;
-  *(u64 *)(param_1 + 0xf8) = 0;
-  *(u32 *)(param_1 + 0x130) = 0xffffffff;
-  *(u32 *)(param_1 + 0xe8) = 2;
-  *(u32 *)(param_1 + 0x134) = 0;
-  puVar1 = (u64 *)(param_1 + 0x138);
-  *puVar1 = 0;
-  *(u64 *)(param_1 + 0x140) = 0;
-  *(u64 *)(param_1 + 0x148) = 0;
-  *(u64 *)(param_1 + 0x150) = 0;
-  *(u64 *)(param_1 + 0x158) = 0;
-  puVar3 = (u64 *)malloc(0x10);
-  puVar3[1] = 0;
-  *puVar1 = puVar3;
-  *puVar3 = puVar1;
-  *(u64 *)(param_1 + 0x178) = 0;
-  *(u64 *)(param_1 + 0x180) = 0;
-  *(u64 *)(param_1 + 0x188) = 0;
-  *(u64 *)(param_1 + 400) = 0;
-  *(u64 *)(param_1 + 0x198) = 0;
-  *(u64 *)(param_1 + 0x1a0) = 0;
-  *(u64 *)(param_1 + 0x168) = 0;
-  *(u64 *)(param_1 + 0x170) = 0;
-  *(u32 *)(param_1 + 0x1a8) = 0xffffffff;
-  *(u32 *)(param_1 + 0x160) = 2;
-  *(u32 *)(param_1 + 0x1ac) = 0;
-  puVar1 = (u64 *)(param_1 + 0x1b0);
-  *puVar1 = 0;
-  *(u64 *)(param_1 + 0x1b8) = 0;
-  *(u64 *)(param_1 + 0x1c0) = 0;
-  *(u64 *)(param_1 + 0x1c8) = 0;
-  *(u64 *)(param_1 + 0x1d0) = 0;
-  puVar3 = (u64 *)malloc(0x10);
-  puVar3[1] = 0;
-  *puVar1 = puVar3;
-  *puVar3 = puVar1;
-  *(u64 *)(param_1 + 0x1f0) = 0;
-  *(u64 *)(param_1 + 0x1f8) = 0;
-  *(u64 *)(param_1 + 0x200) = 0;
-  *(u64 *)(param_1 + 0x208) = 0;
-  *(u64 *)(param_1 + 0x210) = 0;
-  *(u64 *)(param_1 + 0x218) = 0;
-  *(u64 *)(param_1 + 0x1e0) = 0;
-  *(u64 *)(param_1 + 0x1e8) = 0;
-  *(u32 *)(param_1 + 0x220) = 0xffffffff;
-  *(u32 *)(param_1 + 0x1d8) = 2;
-  *(u32 *)(param_1 + 0x224) = 0;
-  *(u64 *)(param_1 + 0x228) = 0;
-  *(u64 *)(param_1 + 0x230) = 0;
-  *(u64 *)(param_1 + 0x238) = 0;
-  *(u64 *)(param_1 + 0x240) = 7;
-  *(u16 *)(param_1 + 0x228) = 0;
-  *(u64 *)(param_1 + 0x248) = 0;
-  *(u64 *)(param_1 + 0x250) = 0;
-  *(u64 *)(param_1 + 600) = 0;
-  *(u64 *)(param_1 + 0x260) = 7;
-  *(u16 *)(param_1 + 0x248) = 0;
-  *(u64 *)(param_1 + 0x268) = 0;
-  *(u64 *)(param_1 + 0x270) = 0;
-  *(u64 *)(param_1 + 0x278) = 0;
-  *(u64 *)(param_1 + 0x280) = 7;
-  *(u16 *)(param_1 + 0x268) = 0;
-  *(u32 *)(param_1 + 0x288) = 0;
-  *(u64 *)(param_1 + 0x290) = 0;
-  *(u64 *)(param_1 + 0x298) = 0;
-  *(u64 *)(param_1 + 0x2a0) = 0;
-  *(u64 *)(param_1 + 0x2a8) = 7;
-  *(u16 *)(param_1 + 0x290) = 0;
-  return param_1;
-}
-
-
-/* ════════════════════════════════════════════════════════════
- * parse_connection_string
- * Original: fn_14000b1e0  (0x14000b1e0)
- * ════════════════════════════════════════════════════════════ */
-
-// KOPacketLogger function at 0x14000b1e0
-
-
-
-
-
-
-u64 parse_connection_string(u64 *param_1,i64 *param_2,u64 *param_3)
-
-
-
-{
-
-  u16 uVar1;
-
-  u8 *puVar2;
-
-  i64 lVar3;
-
-  u64 ***pppuVar4;
-
-  u64 ****ppppuVar5;
-
-  u64 *puVar6;
-
-  undefined *puVar7;
-
-  u64 uVar8;
-
-  u64 uVar9;
-
-  u64 uVar10;
-
-  u64 uVar11;
-
-  u8 auStack_98 [32];
-
-  u8 local_78 [8];
-
-  u64 ***local_70;
-
-  u64 uStack_68;
-
-  u64 local_60;
-
-  u64 local_58;
-
-  u16 local_50;
-
-  u16 local_4e;
-
-  u16 local_4c;
-
-  u64 local_48;
-
-  
-
-  local_48 = g_stack_cookie ^ (u64)auStack_98;
-
-  if (*param_2 != param_2[1]) {
-
-    param_2[1] = *param_2;
-
-  }
-
-  param_3[2] = 0;
-
-  puVar6 = param_3;
-
-  if (7 < (u64)param_3[3]) {
-
-    puVar6 = (u64 *)*param_3;
-
-  }
-
-  *(u16 *)puVar6 = 0;
-
-  uStack_68 = 0;
-
-  uVar8 = 0;
-
-  local_60 = 0;
-
-  uVar10 = 7;
-
-  local_58 = 7;
-
-  local_70 = (u64 ****)0x0;
-
-  uVar11 = 0;
-
-  if (param_1[2] == 0) {
-
-label_14000b426:
-
-    puVar7 = &g_dat_140044060;
-
-    uVar9 = 0x1b;
-
-  }
-
-  else {
-
-    do {
-
-      puVar6 = param_1;
-
-      if (7 < (u64)param_1[3]) {
-
-        puVar6 = (u64 *)*param_1;
-
-      }
-
-      uVar1 = *(u16 *)((i64)puVar6 + uVar11 * 2);
-
-      if ((((0x3a < uVar1) || ((0x400300100002600U >> ((u64)uVar1 & 0x3f) & 1) == 0)) &&
-
-          (uVar1 != 0x5f)) && (uVar1 != 0x7c)) {
-
-        if (((uVar1 - 0x58 & 0xffdf) == 0) && (uVar8 != 0)) {
-
-          ppppuVar5 = &local_70;
-
-          if (7 < uVar10) {
-
-            ppppuVar5 = (u64 ****)local_70;
-
-          }
-
-          if (*(short *)((i64)ppppuVar5 + uVar8 * 2 + -2) == 0x30) {
-
-            local_60 = uVar8 - 1;
-
-            ppppuVar5 = &local_70;
-
-            if (7 < uVar10) {
-
-              ppppuVar5 = (u64 ****)local_70;
-
-            }
-
-            *(u16 *)((i64)ppppuVar5 + (uVar8 - 1) * 2) = 0;
-
-            uVar8 = local_60;
-
-            uVar10 = local_58;
-
-            goto label_14000b356;
-
-          }
-
-        }
-
-        if ((0x36 < (u16)(uVar1 - 0x30)) ||
-
-           ((0x7e0000007e03ffU >> ((u64)(uVar1 - 0x30 & 0xffff) & 0x3f) & 1) == 0)) {
-
-          puVar7 = &g_dat_140044020;
-
-          uVar9 = 0x1e;
-
-          goto label_14000b433;
-
-        }
-
-        if (uVar8 < uVar10) {
-
-          local_60 = uVar8 + 1;
-
-          ppppuVar5 = &local_70;
-
-          if (7 < uVar10) {
-
-            ppppuVar5 = (u64 ****)local_70;
-
-          }
-
-          *(u16 *)((i64)ppppuVar5 + uVar8 * 2) = uVar1;
-
-          *(u16 *)((i64)ppppuVar5 + uVar8 * 2 + 2) = 0;
-
-          uVar8 = local_60;
-
-          uVar10 = local_58;
-
-        }
-
-        else {
-
-          fn_140015f80();
-
-          uVar8 = local_60;
-
-          uVar10 = local_58;
-
-        }
-
-      }
-
-label_14000b356:
-
-      uVar11 = uVar11 + 1;
-
-    } while (uVar11 < (u64)param_1[2]);
-
-    if (uVar8 == 0) goto label_14000b426;
-
-    if ((uVar8 & 1) == 0) {
-
-      fn_140014a90(param_2,uVar8 >> 1);
-
-      pppuVar4 = local_70;
-
-      uVar11 = 0;
-
-      if (uVar8 != 0) {
-
-        do {
-
-          lVar3 = uVar11 * 2;
-
-          if (uVar10 < 8) {
-
-            local_50 = *(u16 *)((i64)&local_70 + lVar3);
-
-            ppppuVar5 = &local_70;
-
-          }
-
-          else {
-
-            local_50 = *(u16 *)((i64)pppuVar4 + lVar3);
-
-            ppppuVar5 = (u64 ****)pppuVar4;
-
-          }
-
-          local_4e = *(u16 *)((i64)ppppuVar5 + lVar3 + 2);
-
-          local_4c = 0;
-
-          local_78[0] = fn_140024d00(&local_50,0,0x10);
-
-          puVar2 = (u8 *)param_2[1];
-
-          if (puVar2 == (u8 *)param_2[2]) {
-
-            fn_140018140(param_2,puVar2,local_78);
-
-          }
-
-          else {
-
-            *puVar2 = local_78[0];
-
-            param_2[1] = param_2[1] + 1;
-
-          }
-
-          uVar11 = uVar11 + 2;
-
-        } while (uVar11 < uVar8);
-
-      }
-
-      uVar9 = 1;
-
-      goto label_14000b43d;
-
+    int i;
+
+    memset(conn, 0, sizeof(connection_t));
+
+    for (i = 0; i < 3; i++) {
+        conn->streams[i].direction  = 2;
+        conn->streams[i].seq_number = 0xFFFFFFFF;
+        conn->streams[i].flags      = 0;
+        conn->streams[i].buffer     = NULL;
+        conn->streams[i].buffer_len = 0;
+        conn->streams[i].buffer_cap = 0;
     }
 
-    puVar7 = &g_dat_140044098;
+    /* initialize string fields with capacity 7 (SSO threshold) */
+    conn->info_str_len  = 0;
+    conn->info_str_cap  = 7;
+    conn->info2_str_len = 0;
+    conn->info2_str_cap = 7;
 
-    uVar9 = 0x1c;
+    /* socket list (initially empty) */
+    conn->socket_list     = NULL;
+    conn->socket_list_end = NULL;
 
-  }
+    /* encryption key: zeroed */
+    conn->enc_key[0] = 0;
+    conn->enc_key[1] = 0;
+    conn->enc_key[2] = 0;
+    conn->enc_key[3] = 0;
 
-label_14000b433:
+    /* connection state */
+    conn->connected      = 0;
+    conn->connect_state  = 0;
 
-  string_set(param_3,puVar7,uVar9);
-
-  uVar9 = 0;
-
-label_14000b43d:
-
-  wstring_free(&local_70);
-
-  return uVar9;
-
+    InitializeCriticalSection(&conn->stream_lock);
+    InitializeCriticalSection(&conn->deque_lock);
 }
 
+/* parse_connection_string — 0x14000b1e0
+ * Parses a hex-encoded connection string.
+ * Validates each character is valid hex (0-9, A-F, a-f).
+ * Converts pairs of hex digits to bytes.
+ * Returns decoded byte count, or -1 on error. */
+int parse_connection_string(const wchar_t *input, u8 *output, int max_len)
+{
+    int i, out_idx = 0;
+    int len = 0;
+    u8 hi, lo;
 
-/* ════════════════════════════════════════════════════════════
- * connect_handler
- * Original: fn_14000d570  (0x14000d570)
- * ════════════════════════════════════════════════════════════ */
+    while (input[len])
+        len++;
 
+    if (len % 2 != 0)
+        return -1;
+
+    for (i = 0; i < len && out_idx < max_len; i += 2) {
+        wchar_t ch = input[i];
+        wchar_t cl = input[i + 1];
+
+        /* validate and convert high nibble */
+        if (ch >= L'0' && ch <= L'9')      hi = (u8)(ch - L'0');
+        else if (ch >= L'A' && ch <= L'F') hi = (u8)(ch - L'A' + 10);
+        else if (ch >= L'a' && ch <= L'f') hi = (u8)(ch - L'a' + 10);
+        else return -1;
+
+        /* validate and convert low nibble */
+        if (cl >= L'0' && cl <= L'9')      lo = (u8)(cl - L'0');
+        else if (cl >= L'A' && cl <= L'F') lo = (u8)(cl - L'A' + 10);
+        else if (cl >= L'a' && cl <= L'f') lo = (u8)(cl - L'a' + 10);
+        else return -1;
+
+        output[out_idx++] = (hi << 4) | lo;
+    }
+
+    return out_idx;
+}
+
+/* connect_handler — 0x14000d570
+ * UI callback: reads input field via GetWindowTextW,
+ * calls parse_connection_string + establish_connection,
+ * updates status display on success/failure. */
 void connect_handler(void)
-
 {
-  void *pcVar1;
-  char cVar2;
-  char *pcVar3;
-  u64 ****ppppuVar4;
-  u8 *puVar5;
-  u8 auStack_3e8 [8];
-  u8 auStack_3e0 [24];
-  u64 ***local_3c8;
-  i64 local_3c0;
-  char *local_3b8;
-  i64 lStack_3b0;
-  i64 local_3a8;
-  u64 ***local_3a0 [2];
-  u64 local_390;
-  u64 local_388;
-  u64 ***local_380;
-  u64 uStack_378;
-  u64 local_370;
-  u64 local_368;
-  u8 local_358 [320];
-  u8 local_218 [512];
-  u64 local_18;
+    wchar_t input_buf[512];
+    u8 conn_data[256];
+    int data_len;
 
-  puVar5 = auStack_3e8;
-  local_18 = g_stack_cookie ^ (u64)auStack_3e8;
-  memset(local_218,0,0x200);
-  VM_CALL()(g_input_field,local_218,0x100);
-  local_3b8 = (char *)0x0;
-  lStack_3b0 = 0;
-  local_3a8 = 0;
-  uStack_378 = 0;
-  local_370 = 0;
-  local_368 = 7;
-  local_380 = (u64 ****)0x0;
-  wstring_from_multibyte(local_3a0,local_218);
-  cVar2 = parse_connection_string(local_3a0,&local_3b8,&local_380);
-  wstring_free(local_3a0);
-  if (cVar2 != '\0') {
-    pcVar3 = local_3b8 + 1;
-    if ((u64)(lStack_3b0 - (i64)local_3b8) < 2) {
-      pcVar3 = (char *)0x0;
+    VM_CALL(GetWindowTextW)(g_input_field, input_buf, 512);
+
+    data_len = parse_connection_string(input_buf, conn_data, sizeof(conn_data));
+    if (data_len < 0) {
+        statusbar_update(L"Invalid connection string");
+        return;
     }
-    if (g_connected_mode_flag == '\0') {
-      string_set(&local_380,&g_dat_140043f30,0x31);
-    }
-    else {
-      local_3c8 = &local_380;
-      cVar2 = establish_connection(&g_dat_14004fb98,*local_3b8,pcVar3,(lStack_3b0 - (i64)local_3b8) - 1)
-      ;
-      if (cVar2 != '\0') {
-        pcVar3 = "";
-        do {
-          if (*pcVar3 == *local_3b8) {
-            local_3c8 = *(u64 ****)(pcVar3 + 8);
-            local_3c0 = (lStack_3b0 - (i64)local_3b8) + -1;
-            if ((u64 ****)local_3c8 == (u64 ****)0x0) goto label_14000d6ca;
-            goto label_14000d6c5;
-          }
-          pcVar3 = pcVar3 + 0x10;
-        } while (pcVar3 != "");
-        local_3c8 = (u64 ***)&g_dat_14004370c;
-        local_3c0 = (lStack_3b0 - (i64)local_3b8) + -1;
-label_14000d6c5:
-        if (*(char *)local_3c8 == '\0') {
-label_14000d6ca:
-          local_3c8 = (u64 ***)&g_dat_14004370c;
-        }
-        snwprintf(local_358,0xa0,&g_dat_140044340,*local_3b8);
-        wstring_from_multibyte(local_3a0,local_358);
-        ppppuVar4 = local_3a0;
-        if (7 < local_388) {
-          ppppuVar4 = (u64 ****)local_3a0[0];
-        }
-        string_set(&g_dat_14004d578,ppppuVar4,local_390);
-        g_ui_state = 0;
-        VM_CALL()(g_richedit,&g_dat_140050090,0);
-        wstring_free(local_3a0);
-        goto label_14000d7a6;
-      }
-    }
-  }
-  ppppuVar4 = &local_380;
-  if (7 < local_368) {
-    ppppuVar4 = (u64 ****)local_380;
-  }
-  string_set(&g_dat_14004d578,ppppuVar4,local_370);
-  g_ui_state = 1;
-  VM_CALL()(g_richedit,&g_dat_140050090,0);
-label_14000d7a6:
-  wstring_free(&local_380);
-  if (local_3b8 != (char *)0x0) {
-    pcVar3 = local_3b8;
-    puVar5 = auStack_3e8;
-    if ((0xfff < (u64)(local_3a8 - (i64)local_3b8)) &&
-       (pcVar3 = *(char **)(local_3b8 + -8), puVar5 = auStack_3e8,
-       (char *)0x1f < local_3b8 + (-8 - (i64)pcVar3))) {
-      pcVar1 = (void *)swi(0x29);
-      pcVar3 = (char *)(*pcVar1)(5);
-      puVar5 = auStack_3e0;
-    }
-    *(u64 *)(puVar5 + -8) = 0x14000d7f2;
-    free(pcVar3);
-  }
-  *(u64 *)(puVar5 + -8) = 0x14000d801;
-  return;
+
+    if (establish_connection(conn_data, data_len) == 0)
+        statusbar_update(L"Connected");
+    else
+        statusbar_update(L"Connection failed");
 }
 
-
-/* ════════════════════════════════════════════════════════════
- * get_connection_info
- * Original: fn_1400057d0  (0x1400057d0)
- * ════════════════════════════════════════════════════════════ */
-
-u64 get_connection_info(i64 param_1,u64 param_2)
-
-
-
+/* get_connection_info — 0x1400057d0
+ * Mutex-protected read of connection info string
+ * at offset +0x228 (narrow) and +0x248 (wide) of
+ * the active connection_t. */
+void get_connection_info(connection_t *conn, wchar_t *out_buf, int max_len)
 {
+    EnterCriticalSection(&conn->stream_lock);
 
-  int iVar1;
+    if (conn->info_str_len > 0) {
+        wchar_t *src = conn->info_str_cap > 7
+            ? *(wchar_t **)&conn->info_str_data
+            : (wchar_t *)&conn->info_str_data;
 
-  i64 lVar2;
+        int copy_len = conn->info_str_len;
+        if (copy_len >= max_len)
+            copy_len = max_len - 1;
 
-  
-
-  iVar1 = mutex_lock(param_1 + 0x1d8);
-
-  if (iVar1 != 0) {
-
-                    
-
-    fn_14001a120(5);
-
-  }
-
-  if (*(int *)(param_1 + 0x224) != 0x7fffffff) {
-
-    lVar2 = param_1 + 0x248;
-
-    if (*(i64 *)(param_1 + 600) == 0) {
-
-      lVar2 = param_1 + 0x228;
-
+        memcpy(out_buf, src, copy_len * sizeof(wchar_t));
+        out_buf[copy_len] = 0;
+    } else {
+        out_buf[0] = 0;
     }
 
-    fn_140015160(param_2,lVar2);
-
-    mutex_unlock(param_1 + 0x1d8);
-
-    return param_2;
-
-  }
-
-  *(u32 *)(param_1 + 0x224) = 0x7ffffffe;
-
-                    
-
-  fn_14001a120(6);
-
+    LeaveCriticalSection(&conn->stream_lock);
 }
 
-
-/* ════════════════════════════════════════════════════════════
- * establish_connection
- * Original: fn_140006300  (0x140006300)
- * ════════════════════════════════════════════════════════════ */
-
-// KOPacketLogger function at 0x140006300
-
-
-u64
-
-establish_connection(i64 param_1,u8 param_2,i64 param_3,i64 param_4,
-
-             u64 *param_5)
-
-
-
+/* establish_connection — 0x140006300
+ * Validates connection state (+0x288 == 1), checks connected flag
+ * (+0xCA), enforces size limit (< 0x1FFA), builds byte vector,
+ * pushes to deque at +0x1B0 with mutex at +0x160. */
+int establish_connection(const u8 *data, int data_len)
 {
-
-  i64 *plVar1;
-
-  void *pcVar2;
-
-  i64 lVar3;
-
-  u8 *puVar4;
-
-  int iVar5;
-
-  u64 uVar6;
-
-  i64 lVar7;
-
-  u8 *puVar8;
-
-  u64 uVar9;
-
-  u64 uVar10;
-
-  u8 local_res10 [24];
-
-  u8 auStack_78 [8];
-
-  u8 auStack_70 [24];
-
-  i64 local_58;
-
-  u8 *puStack_50;
-
-  u8 *local_48;
-
-  i64 local_40;
-
-  
-
-  local_res10[0] = param_2;
-
-  if (*(int *)(param_1 + 0x288) != 1) {
-
-    string_set(param_5,&g_dat_140043860,0xc);
-
-    return 0;
-
-  }
-
-  if (*(char *)(param_1 + 0xca) == '\0') {
-
-    string_set(param_5,&g_dat_140043880,0x2d);
-
-    return 0;
-
-  }
-
-  if (0x1ffa < param_4 + 2U) {
-
-    string_set(param_5,&g_dat_1400438e0,0xf);
-
-    return 0;
-
-  }
-
-  local_58 = 0;
-
-  puStack_50 = (u8 *)0x0;
-
-  local_48 = (u8 *)0x0;
-
-  fn_140014a90(&local_58,param_4 + 1);
-
-  if (puStack_50 == local_48) {
-
-    fn_140018140(&local_58,puStack_50,local_res10);
-
-  }
-
-  else {
-
-    *puStack_50 = param_2;
-
-    puStack_50 = puStack_50 + 1;
-
-  }
-
-  if ((param_3 != 0) && (param_4 != 0)) {
-
-    buffer_append(&local_58,puStack_50,param_3,param_4);
-
-  }
-
-  lVar7 = param_1 + 0x160;
-
-  local_40 = lVar7;
-
-  iVar5 = mutex_lock(lVar7);
-
-  if (iVar5 == 0) {
-
-    if (*(int *)(param_1 + 0x1ac) != 0x7fffffff) {
-
-      if (*(u64 *)(param_1 + 0x1c0) <= *(i64 *)(param_1 + 0x1d0) + 1U) {
-
-        fn_1400189f0(param_1 + 0x1b0);
-
-      }
-
-      uVar9 = *(i64 *)(param_1 + 0x1c0) - 1;
-
-      *(u64 *)(param_1 + 0x1c8) = *(u64 *)(param_1 + 0x1c8) & uVar9;
-
-      uVar10 = *(i64 *)(param_1 + 0x1d0) + *(i64 *)(param_1 + 0x1c8);
-
-      uVar9 = uVar9 & uVar10;
-
-      if (*(i64 *)(*(i64 *)(param_1 + 0x1b8) + uVar9 * 8) == 0) {
-
-        uVar6 = malloc(0x18);
-
-        *(u64 *)(*(i64 *)(param_1 + 0x1b8) + uVar9 * 8) = uVar6;
-
-      }
-
-      puVar4 = local_48;
-
-      puVar8 = puStack_50;
-
-      lVar3 = local_58;
-
-      plVar1 = *(i64 **)
-
-                (*(i64 *)(param_1 + 0x1b8) + (*(i64 *)(param_1 + 0x1c0) - 1U & uVar10) * 8
-
-                );
-
-      local_48 = (u8 *)0x0;
-
-      puStack_50 = (u8 *)0x0;
-
-      local_58 = 0;
-
-      *plVar1 = lVar3;
-
-      plVar1[1] = (i64)puVar8;
-
-      plVar1[2] = (i64)puVar4;
-
-      *(i64 *)(param_1 + 0x1d0) = *(i64 *)(param_1 + 0x1d0) + 1;
-
-      mutex_unlock(lVar7);
-
-      param_5[2] = 0;
-
-      if (7 < (u64)param_5[3]) {
-
-        param_5 = (u64 *)*param_5;
-
-      }
-
-      *(u16 *)param_5 = 0;
-
-      if (local_58 != 0) {
-
-        lVar7 = local_58;
-
-        puVar8 = auStack_78;
-
-        if ((0xfff < (u64)((i64)local_48 - local_58)) &&
-
-           (lVar7 = *(i64 *)(local_58 + -8), puVar8 = auStack_78,
-
-           0x1f < (local_58 - lVar7) - 8U)) {
-
-          pcVar2 = (void *)swi(0x29);
-
-          lVar7 = (*pcVar2)(5);
-
-          puVar8 = auStack_70;
-
+    connection_t *conn = g_active_connection;
+
+    if (!conn)
+        return -1;
+
+    if (conn->connect_state != 1)
+        return -1;
+
+    if (conn->connected)
+        return -1;
+
+    if (data_len >= KO_MAX_BODY_SIZE)
+        return -1;
+
+    /* build byte vector and push to send deque */
+    EnterCriticalSection(&conn->deque_lock);
+    {
+        /* allocate entry for the deque */
+        u8 *entry = (u8 *)malloc(data_len + 8);
+        if (entry) {
+            *(u32 *)entry = (u32)data_len;
+            memcpy(entry + 4, data, data_len);
+
+            /* push to deque (simplified from deque_grow logic) */
+            deque_grow(&conn->send_deque, entry);
         }
-
-        *(u64 *)(puVar8 + -8) = 0x140006552;
-
-        free(lVar7);
-
-      }
-
-      return 1;
-
     }
+    LeaveCriticalSection(&conn->deque_lock);
 
-    *(u32 *)(param_1 + 0x1ac) = 0x7ffffffe;
-
-                    
-
-    fn_14001a120(6);
-
-  }
-
-                    
-
-  fn_14001a120(5);
-
+    return 0;
 }
 
+/* connection_cleanup — 0x140005f80
+ * Tears down an active connection:
+ * - Sets shutdown flag
+ * - Closes all tracked sockets
+ * - Clears stream buffers and string fields
+ * - Resets encryption state
+ * - Resets connect_state */
+void connection_cleanup(connection_t *conn)
+{
+    i64 *sock_ptr, *sock_end;
+
+    _InterlockedExchange8(&conn->shutdown_local, 1);
+
+    /* close all tracked sockets */
+    sock_ptr = (i64 *)conn->socket_list;
+    sock_end = (i64 *)conn->socket_list_end;
+    while (sock_ptr != sock_end) {
+        if (*sock_ptr != -1)
+            VM_CALL(closesocket)(*sock_ptr);
+        sock_ptr++;
+    }
+    if (conn->socket_list != conn->socket_list_end)
+        conn->socket_list_end = conn->socket_list;
+
+    /* clear stream buffers */
+    for (int i = 0; i < 3; i++) {
+        if (conn->streams[i].buffer) {
+            free(conn->streams[i].buffer);
+            conn->streams[i].buffer     = NULL;
+            conn->streams[i].buffer_len = 0;
+        }
+        conn->streams[i].seq_number = 0xFFFFFFFF;
+        conn->streams[i].direction  = 2;
+    }
+
+    /* clear info strings */
+    conn->info_str_len  = 0;
+    conn->info2_str_len = 0;
+
+    /* reset encryption key */
+    conn->enc_key[0] = 0;
+    conn->enc_key[1] = 0;
+    conn->enc_key[2] = 0;
+    conn->enc_key[3] = 0;
+
+    /* reset connection state */
+    _InterlockedExchange8(&conn->connected, 0);
+    if (conn->connect_state == 1)
+        conn->connect_state = 0;
+
+    EnterCriticalSection(&conn->stream_lock);
+    LeaveCriticalSection(&conn->stream_lock);
+}

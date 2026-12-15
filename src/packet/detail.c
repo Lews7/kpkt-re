@@ -1,134 +1,101 @@
-/* packet_detail_view — 0x14000d820
- * Shows detailed hex dump + decoded info for the selected packet
- * in the RichEdit control.
- */
-
-#include "../include/types.h"
-#include "../include/protocol.h"
-#include "../include/ui.h"
-
-extern u64   g_stack_cookie;
-extern i32   g_selected_packet;             /* DAT_140050020 */
-extern HWND  g_richedit;                    /* DAT_140050010 */
-extern u8    g_ui_state;                    /* DAT_140050003 */
-
-extern void  wstring_from_multibyte(void *out, const wchar_t *src);
-extern void  wstring_free(void *wstr);
-extern void  string_set(void *dst, const void *src, u64 len);
-extern void *hex_format_buffer(void *out, i64 data, u64 len, u64 max_lines);
-extern void  wstring_append(void *dst, const void *src, u64 len);
-extern u64   wcslen(const wchar_t *str);
-extern void  memcpy(void *dst, const void *src, u64 n);
-
-extern i64   packet_table_lookup(void);     /* FUN_14000bbc0 */
-extern void  packet_entry_to_text(i64 entry, void *out); /* FUN_14000b470 */
-
 /*
- * packet_detail_view — 0x14000d820
+ * detail.c — Packet detail view (hex dump + decoded info in RichEdit)
+ * Original: 0x14000d820 (packet_detail_view)
  *
- * Called when the user selects a packet in the ListView.
- * Retrieves the packet data, formats it as hex dump + metadata,
- * and displays it in the RichEdit control.
+ * Reconstructed from Ghidra decompilation of KOPacketLogger.exe
+ * Themida/WinLicense protected — VM stubs marked as VM_CALL()
  */
-void
-packet_detail_view(void)
+
+#include "types.h"
+#include "protocol.h"
+#include "globals.h"
+#include "packet.h"
+
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+
+/* packet_detail_view — 0x14000d820
+ * Renders the selected packet's detail view in the RichEdit control.
+ * Shows:
+ *  - Packet header info (seq, timestamp, direction, opcode)
+ *  - Encryption type label
+ *  - Full hex dump with offset addresses (16 bytes per line)
+ *  - ASCII representation alongside hex (printable chars or '.') */
+void packet_detail_view(int packet_index)
 {
-    u64 cookie = g_stack_cookie ^ (u64)&cookie;
+    packet_entry_t *entry;
+    wchar_t line_buf[256];
+    wchar_t detail_buf[16384];
+    int pos = 0;
+    int i, j;
 
-    if (g_selected_packet == 0) {
-        /* no packet selected: show placeholder */
-        void *wstr = NULL;
-        wstring_from_multibyte(&wstr, L"Select a packet to view details");
+    if (!g_richedit)
+        return;
 
-        string_set((void *)&g_ui_state /* status text area */,
-                   &wstr, 0 /* length from wstr */);
-        g_ui_state = 1;
+    EnterCriticalSection(&g_packet_table_lock);
 
-        VM_CALL(SetWindowTextW)(g_richedit, L"", 0);
-        wstring_free(&wstr);
+    if (packet_index < 0 || packet_index >= g_packet_table_count) {
+        LeaveCriticalSection(&g_packet_table_lock);
         return;
     }
 
-    /* look up selected packet in table */
-    i64 entry = packet_table_lookup();
-    if (entry == 0)
-        return;
+    entry = &g_packet_entries[packet_index];
 
-    /* format packet header info */
-    void *header_text[3] = {0, 0, 0};  /* std::vector<u8> */
-    packet_entry_to_text(entry, header_text);
+    /* header line */
+    pos += snwprintf(detail_buf + pos, sizeof(detail_buf)/sizeof(wchar_t) - pos,
+                     L"Packet #%lld  [%02d:%02d:%02d.%03d]  %s  Opcode: 0x%04X\r\n",
+                     entry->seq,
+                     entry->hour, entry->minute, entry->second, entry->msec,
+                     entry->direction == 0 ? L"Client -> Server" : L"Server -> Client",
+                     entry->opcode);
 
-    /* build display string */
-    void *display[4];  /* std::wstring */
-    display[1] = 0;
-    display[2] = 7;    /* SSO capacity */
-    display[0] = NULL;
+    /* encryption type */
+    pos += snwprintf(detail_buf + pos, sizeof(detail_buf)/sizeof(wchar_t) - pos,
+                     L"Encryption: %s  Length: %d bytes\r\n\r\n",
+                     format_encryption_type(entry->enc_type),
+                     entry->body_len);
 
-    /* direction label */
-    const wchar_t *dir_label = L"Outgoing";
-    if (*(char *)(entry + 0x18) == 0x01) {
-        dir_label = L"Incoming";
-    }
+    /* hex dump: 16 bytes per line */
+    if (entry->body_data) {
+        for (i = 0; i < entry->body_len; i += 16) {
+            /* offset label */
+            pos += snwprintf(detail_buf + pos, sizeof(detail_buf)/sizeof(wchar_t) - pos,
+                             L"%04X  ", i);
 
-    u64 dir_len = wcslen(dir_label);
-    wstring_append(display, dir_label, dir_len);
+            /* hex bytes */
+            for (j = 0; j < 16; j++) {
+                if (i + j < entry->body_len) {
+                    pos += snwprintf(detail_buf + pos,
+                                     sizeof(detail_buf)/sizeof(wchar_t) - pos,
+                                     L"%02X ", entry->body_data[i + j]);
+                } else {
+                    pos += snwprintf(detail_buf + pos,
+                                     sizeof(detail_buf)/sizeof(wchar_t) - pos,
+                                     L"   ");
+                }
+                if (j == 7)
+                    detail_buf[pos++] = L' ';
+            }
 
-    /* separator */
-    wstring_append(display, L"\r\n\r\n", 7);
+            detail_buf[pos++] = L' ';
 
-    /* body hex dump (up to 0x2000 lines) */
-    void *hex_str[4];
-    hex_str[0] = hex_format_buffer(hex_str,
-                                   *(i64 *)(entry + 0x28),
-                                   *(i64 *)(entry + 0x30) - *(i64 *)(entry + 0x28),
-                                   0x2000);
-    void *hex_ptr = hex_str;
-    if ((u64)hex_str[3] > 7)
-        hex_ptr = (void *)hex_str[0];
+            /* ASCII representation */
+            for (j = 0; j < 16 && (i + j) < entry->body_len; j++) {
+                u8 ch = entry->body_data[i + j];
+                detail_buf[pos++] = (ch >= 0x20 && ch < 0x7F) ? (wchar_t)ch : L'.';
+            }
 
-    wstring_append(display, hex_ptr, (u64)hex_str[2]);
-    wstring_free(hex_str);
-
-    /* decoded data hex dump */
-    wstring_append(display, L"\r\n\r\n--- Decoded ---\r\n", 10);
-
-    hex_str[0] = hex_format_buffer(hex_str,
-                                   *(i64 *)(entry + 0x40),
-                                   *(i64 *)(entry + 0x48) - *(i64 *)(entry + 0x40),
-                                   0x2000);
-    hex_ptr = hex_str;
-    if ((u64)hex_str[3] > 7)
-        hex_ptr = (void *)hex_str[0];
-
-    wstring_append(display, hex_ptr, (u64)hex_str[2]);
-    wstring_free(hex_str);
-
-    /* send to RichEdit */
-    i64 text_len = (i64)display[1] * 2 + 2;
-    void *text_buf = NULL;
-
-    VM_CALL(GlobalAlloc)(2, text_len, &text_buf);
-    if (text_buf != NULL) {
-        void *locked = NULL;
-        VM_CALL(GlobalLock)(text_buf, &locked);
-        if (locked == NULL) {
-            VM_CALL(GlobalFree)(text_buf);
-        } else {
-            void *wstr_ptr = display;
-            if ((u64)display[3] > 7)
-                wstr_ptr = (void *)display[0];
-            memcpy(locked, wstr_ptr, text_len);
-            VM_CALL(GlobalUnlock)(text_buf);
-            VM_CALL(SendMessageW)(0xd, text_buf);
+            detail_buf[pos++] = L'\r';
+            detail_buf[pos++] = L'\n';
         }
     }
 
-    /* update status text */
-    wstring_from_multibyte(&display[0] /* reuse */, L"Packet details");
-    string_set((void *)&g_ui_state, display, 0);
-    g_ui_state = 0;
-    VM_CALL(SetWindowTextW)(g_richedit, L"", 0);
+    detail_buf[pos] = 0;
 
-    wstring_free(display);
-    wstring_free(header_text);
+    LeaveCriticalSection(&g_packet_table_lock);
+
+    /* update RichEdit control */
+    VM_CALL(SendMessageW)(g_richedit, WM_SETTEXT, 0, (LPARAM)detail_buf);
+    g_selected_packet = packet_index;
 }
